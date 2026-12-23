@@ -1,0 +1,600 @@
+Local Kubernetes to AWS EC2 Deployment
+
+Phase 1 – Linux Preparation
+
+sudo apt update
+
+sudo apt full-upgrade -y
+
+Required packages install
+
+sudo apt install -y curl wget git ca-certificates gnupg apt-transport-https conntrack
+
+Phase 2 – Docker Installation on Linux
+
+As we done it before
+
+check
+
+sudo systemctl status docker
+
+docker --version
+
+docker compose version
+
+Phase 3 – kubectl + Minikube Installation on Linux
+
+as directed by Kubernetes docs
+
+verify / check
+echo "$(cat kubectl.sha256)  kubectl" | sha256sum --check
+
+After that Start Kubernetes Cluster
+
+sudo systemctl start docker
+
+now start minikube
+
+minikube start --driver=docker
+
+check
+minikube status
+
+kubectl get nodes
+kubectl get pods
+kubectl cluster-info
+docker ps
+
+Test all the things are woring
+
+kubectl create deployment nginx-app --image=nginx
+
+Check
+kubectl get deployments
+kubectl get pods
+
+kubectl expose deployment nginx-app --type=NodePort --port=80
+
+kubectl get services
+
+minikube service nginx-app --url
+
+
+Phase 4 – Jenkins Installation on Linux
+sudo apt install -y fontconfig openjdk-21-jre
+
+Cehck
+java -version
+
+Jenkins GPG Key Download
+
+sudo wget -O /etc/apt/keyrings/jenkins-keyring.asc https://pkg.jenkins.io/debian-stable/jenkins.io-2026.key
+
+Jenkins Repository Add
+
+echo "deb [signed-by=/etc/apt/keyrings/jenkins-keyring.asc] https://pkg.jenkins.io/debian-stable binary/" | sudo tee /etc/apt/sources.list.d/jenkins.list > /dev/null
+
+Install
+sudo apt install -y Jenkins
+
+Start Jenkins service
+sudo systemctl enable --now Jenkins
+
+Check
+
+sudo systemctl status jenkins
+
+To check Jenkins port
+sudo ss -lntp | grep 8080
+
+open localhost:8080 to access jenikins
+
+sudo cat /var/lib/jenkins/secrets/initialAdminPassword
+
+Phase 5 – GitHub + Jenkins Integration on Linux
+
+create a repo on GitHub 
+
+Git Install
+
+sudo apt install -y git
+
+Check
+git --version
+
+git configuration
+git config --global user.name "Your Name"
+
+git config --global user.email "Your email"
+
+check
+git config --global --list
+
+create a website data to upload on GitHub in this we are using nodejs + express
+
+Install nodejs + express
+
+sudo apt install -y nodejs npm
+
+Check
+node -v
+
+Now create project folder
+
+mkdir Jenkins-project
+cd jenkins-project
+
+npm init -y
+npm install express
+nano app.js
+const express = require("express");
+
+const app = express();
+
+const PORT = 3000;
+
+app.get("/", (req, res) => {
+    res.send(`
+        <h1>Welcome to JACIT Kubernetes CI/CD Project</h1>
+        <h2>Application Version: v1</h2>
+        <p>Deployed using Jenkins and Kubernetes</p>
+    `);
+});
+
+app.listen(PORT, () => {
+    console.log(`Server running on port ${PORT}`);
+});
+
+
+Application Test
+node app.js
+
+Check
+http://localhost:3000
+
+GitHub Code Push
+
+Jenkins + GitHub Integration
+
+Jenkins dashboard open
+New Pipeline Job Create
+
+New Item
+Item name
+Select pipeline then OK
+
+Connect Jenkins to GitHub Repository
+
+goto pipeline section
+pipeline sript from SCM
+select git in SCM
+
+now on project folder create a jenkinsfile
+
+nano Jenkinsfile
+
+pipeline {
+    agent any
+
+    stages {
+
+        stage('Checkout') {
+            steps {
+                echo 'Fetching code from GitHub'
+                checkout scm
+            }
+        }
+
+        stage('Build Information') {
+            steps {
+                echo 'JACIT Kubernetes CI/CD Project'
+                sh 'ls -la'
+                sh 'node --version'
+                sh 'npm --version'
+            }
+        }
+
+        stage('Success') {
+            steps {
+                echo 'GitHub integration successful!'
+            }
+        }
+    }
+}
+
+Then push it to github
+git add Jenkinsfile
+
+git commit -m "Add Jenkins pipeline"
+
+git push
+
+
+Jenkins Pipeline Test
+build
+
+GitHub Webhook Configuration
+
+here we need ngrok 
+
+goto ngrok website create account
+download ngrok for the linux
+
+copy your authentication token
+
+ngrok config add-authtoken YOUR_NGROK_TOKEN (3ZawdaDwWcKo9d6fkyVmy_7UC1GGHQ1J4Zt4oNuZY5y)
+
+ngrok http 8080
+this will provide a public link
+
+Jenkins Webhook Trigger Enable
+
+Open Jenkins
+click configure
+build trigger
+select GitHub hook trigger for GITScm polling
+
+
+GitHub Webhook Create
+
+goto the setting of the repo
+select webhools
+add webhook
+payload URL : ngrok link +/github-webhook/
+content type : application/json
+
+
+now make some changes and then push the code to the repo & check the automation
+
+
+
+
+
+GitHub → Jenkins → Docker Image → Docker Hub → Kubernetes
+
+
+Create a Dockerfile in project folder
+
+nano Dockerfile
+
+
+FROM node:22-alpine
+
+WORKDIR /app
+
+COPY package*.json ./
+
+RUN npm install
+
+COPY . .
+
+EXPOSE 3000
+
+CMD ["node", "app.js"]
+
+Test
+
+docker build -t jacit-website:v1 .
+
+docker images
+
+docker run -d --name jacit-test -p 3000:3000 jacit-website:v1
+
+docker rm -f jacit-test
+
+Add Docker Hub credentials to Jenkins.
+
+Docker Hub login .
+Account Settings -> Personal access tokens.
+Generate New Token.
+Token name: Jenkins
+Permissions: Read & Write.
+Token copy.
+
+Now in jenkins
+
+Manage Jenkins -> Credentials.
+System -> Global credentials.
+Add Credentials.
+Kind: Username with password.
+Username: Docker Hub username.
+Password: Docker Hub access token.
+ID: dockerhub-creds
+Save.
+
+
+Your Jenkins and Docker are running on the same Linux machine. The Jenkins service needs access to the Docker daemon.
+
+sudo usermod -aG docker jenkins
+
+sudo systemctl restart jenkins
+
+Jenkins now has access to the Docker Hub credentials, and the Jenkins user has also been added to the Docker group.
+
+Now, we will update the existing Jenkinsfile so that Jenkins can automatically build the Docker image and push it to Docker Hub.
+
+
+Check Docker access for the Jenkins
+
+sudo -u jenkins docker ps
+
+Now Update the Jenkinsfile
+
+
+pipeline {
+    agent any
+
+    environment {
+        IMAGE_NAME = 'jacit-website'
+    }
+
+    stages {
+
+        stage('Checkout') {
+            steps {
+                echo 'Fetching code from GitHub'
+                checkout scm
+            }
+        }
+
+        stage('Build Information') {
+            steps {
+                sh 'ls -la'
+                sh 'node --version'
+                sh 'npm --version'
+            }
+        }
+
+        stage('Docker Build') {
+            steps {
+                sh '''
+                    docker build -t $IMAGE_NAME:$BUILD_NUMBER .
+                '''
+            }
+        }
+
+        stage('Docker Hub Push') {
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'dockerhub-creds',
+                        usernameVariable: 'DOCKERHUB_USER',
+                        passwordVariable: 'DOCKERHUB_TOKEN'
+                    )
+                ]) {
+                    sh '''
+                        echo "$DOCKERHUB_TOKEN" | docker login \
+                        -u "$DOCKERHUB_USER" --password-stdin
+
+                        docker tag $IMAGE_NAME:$BUILD_NUMBER \
+                        $DOCKERHUB_USER/$IMAGE_NAME:$BUILD_NUMBER
+
+                        docker tag $IMAGE_NAME:$BUILD_NUMBER \
+                        $DOCKERHUB_USER/$IMAGE_NAME:latest
+
+                        docker push $DOCKERHUB_USER/$IMAGE_NAME:$BUILD_NUMBER
+
+                        docker push $DOCKERHUB_USER/$IMAGE_NAME:latest
+
+                        docker logout
+                    '''
+                }
+            }
+        }
+
+        stage('Success') {
+            steps {
+                echo 'Docker image successfully pushed to Docker Hub!'
+            }
+        }
+    }
+}
+
+
+__________________
+
+git add .
+git commit -m "updated"
+git push
+
+Run / build Jenkins pipeline
+
+If successful then
+
+Jenkins → Kubernetes → Minikube
+
+Jenkins + Kubernetes Integration
+
+check Kubernetes access for Jenkins user
+
+sudo -u jenkins kubectl get nodes
+
+If the Minikube node is displayed, Jenkins has access to Kubernetes.
+
+If you get a permission denied or connection refused error, Jenkins needs to be configured with Kubernetes access.
+
+
+Check kubectl path for the Jenkins user
+
+which kubectl
+
+result : /usr/local/bin/kubectl
+
+ls -la ~/.kube/config
+
+-rw------- 1 kali kali 805 Dec  4 02:10 /home/kali/.kube/config
+
+Minikube API Server address check
+
+kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}'
+
+Check Jenkins' Kubernetes Configuration
+
+sudo -u jenkins sh -c 'echo $KUBECONFIG'
+
+Check context
+
+sudo -u jenkins /usr/local/bin/kubectl config current-context
+If the Result -> error: current-context is not set
+
+then
+
+sudo ls -la /var/lib/jenkins/.kube/
+
+it will show you this result
+total 12
+drwxr-x---  3 jenkins jenkins 4096 Dec  4 04:20 .
+drwxr-xr-x 16 jenkins jenkins 4096 Dec  4 04:20 ..
+drwxr-x---  3 jenkins jenkins 4096 Dec  4 04:20 cache
+
+which means Jenkins user doesn't have Kubernetes config. file. That's why Jenkins' current-context is not set.
+
+to resolve this
+
+Prepare a separate kubeconfig for Jenkins
+
+kubectl config view --raw --flatten > /tmp/jenkins-kubeconfig
+
+This will combine your existing Kubernetes configuration and certificates into a single portable configuration file.
+
+Now copy this to the Jenkins directory
+
+sudo install -o jenkins -g jenkins -m 600 /tmp/jenkins-kubeconfig /var/lib/jenkins/.kube/config
+
+remove the temp. file 
+rm -f /tmp/jenkins-kubeconfig
+
+verify context from Jenkins user
+
+sudo -u jenkins /usr/local/bin/kubectl config current-context
+
+Result -> minikube
+
+Kubernetes connection test
+
+sudo -u jenkins /usr/local/bin/kubectl get nodes
+
+The Jenkins user now has access to the Minikube cluster. Now, we will configure the actual Kubernetes Deployment through Jenkins.
+
+Create deployment.yaml
+
+
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: jacit-website
+
+spec:
+  replicas: 2
+
+  selector:
+    matchLabels:
+      app: jacit-website
+
+  template:
+    metadata:
+      labels:
+        app: jacit-website
+
+    spec:
+      containers:
+      - name: jacit-website
+        image: gourav087/jacit-website:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 3000
+
+
+save
+
+create service.yaml
+
+
+apiVersion: v1
+kind: Service
+
+metadata:
+  name: jacit-website-service
+
+spec:
+  type: NodePort
+
+  selector:
+    app: jacit-website
+
+  ports:
+  - port: 3000
+    targetPort: 3000
+    nodePort: 30080
+
+
+
+
+now update Jenkinsfile present in project folder
+Add this new stage to your existing Jenkinsfile after the Docker Hub Push stage and before the Success stage.
+
+nano Jenkinsfile
+
+
+stage('Deploy to Kubernetes') {
+    steps {
+        echo 'Deploying application to Minikube'
+
+        sh '''
+            /usr/local/bin/kubectl apply -f deployment.yaml
+            /usr/local/bin/kubectl apply -f service.yaml
+
+            /usr/local/bin/kubectl set image deployment/jacit-website \
+            jacit-website=gourav087/jacit-website:$BUILD_NUMBER
+
+            /usr/local/bin/kubectl rollout status deployment/jacit-website --timeout=180s
+        '''
+    }
+}
+
+
+ctrl + x -> y -> enter
+
+What will this stage do?
+1. It will create or update the Kubernetes Deployment.
+2. It will create the Kubernetes Service.
+3. It will deploy the Docker image tagged with the current Jenkins build number from Docker Hub.
+4. It will wait for the deployment to complete successfully.
+
+
+push updated Jenkinsfile to GitHub
+
+git add .
+git commit -m "Add Kubernetes deployment stage"
+git push origin main
+
+Jenkins build run
+
+Kubernetes deployment verify
+
+kubectl get deployments
+
+kubectl get pods
+
+kubectl get services
+
+Now
+
+Website Access + Automatic Rolling Update + CI/CD Testing.
+
+minikube service jacit-website-service --url
+
+Ceck the url in browser
+
+Check How does Kubernetes deploy a new version of the website when the code is changed, without manually deleting the existing deployment?
+
+try to change something in app.js
+
+push the code to the GitHub and check the build if its automatically working if webhook configured successfully.
+
+Kubernetes update verify
+
+kubectl rollout status deployment/jacit-website
+
+kubectl get pods
